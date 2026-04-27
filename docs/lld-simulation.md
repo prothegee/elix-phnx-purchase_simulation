@@ -68,49 +68,38 @@ A named GenServer (`__MODULE__`) started by the application supervisor.
 
 **`run_round/1`** (private)
 
-```
-n = Enum.random(0..100)       # users that will purchase this round
-Logger.info(...)
-if n > 0 do
-  selected = Enum.take_random(users, min(n, length(users)))
-  Enum.each(selected, fn user ->
-    Task.start(fn -> dispatch_purchase(user, companies) end)
-  end)
-end
+```mermaid
+flowchart TD
+    A([handle_info :tick]) --> B[run_round]
+    B --> C["n = Enum.random(0..100)"]
+    C -->|n == 0| D[schedule_tick]
+    C -->|n > 0| E["select n random users\nEnum.take_random"]
+    E --> F["Task.start dispatch_purchase\nfor each selected user"]
+    F --> D
+    D --> G([wait min..max ms])
+    G -->|:tick| A
 ```
 
 Each dispatch is an independent, unlinked Task — failures do not affect the loop or other dispatches.
 
 **`dispatch_purchase/2`** (private)
 
-```
-[min, max] = user["purchase_range"]
-value      = Enum.random(min..max)
-idx        = Enum.random(user["interest"])
-company    = Enum.at(companies, idx)
-
-body = %{
-  "id"               => user["id"],
-  "full_name"        => user["full_name"],
-  "company_id"       => company["id"],
-  "purchase_value"   => value,
-  "purchase_currency" => user["currency"]
-}
-
-Req.post("http://localhost:9001/api/purchase",
-  json: body,
-  headers: [{"authorization", "Bearer simulation"}]
-)
-→ {:ok, %{status: 2xx}} → Logger.debug
-→ {:ok, %{status: other, body: _}} → Logger.warning
-→ {:error, reason} → Logger.warning
+```mermaid
+flowchart TD
+    A([dispatch_purchase]) --> B["pick random value\nin user purchase_range"]
+    B --> C["pick random company\nfrom user interest indices"]
+    C --> D["POST /api/purchase\nAuthorization: Bearer simulation"]
+    D -->|"2xx"| E[Logger.debug]
+    D -->|"other status"| F[Logger.warning]
+    D -->|"error"| G[Logger.warning]
 ```
 
 **`schedule_tick/1`** (private)
 
-```
-delay = Enum.random(min_range..max_range)
-Process.send_after(self(), :tick, delay)
+```mermaid
+flowchart LR
+    A([schedule_tick]) --> B["delay = random\nmin_range..max_range ms"]
+    B --> C["Process.send_after\n:tick after delay"]
 ```
 
 ---
