@@ -75,14 +75,19 @@ list_purchases_by_user(user_id, date_start, date_end) :: [Purchased.t()]
 
 **`create/2` — POST /api/purchase**
 
-```
-1. check_auth/1          → {:error, :unauthorized} | :ok
-2. validate_create_params/1  → {:error, :missing_fields, [field]} | :ok
-3. lookup_company/1      → {:error, :company_not_found} | {:ok, company}
-4. save_purchase/2       → {:error, changeset} | {:ok, record}
-5. broadcast_purchase/1  → Endpoint.broadcast("monitor:purchases", "purchase:new", map)
-6. submit_to_stocks/2    → Task.start(fn -> Req.post to :9002 end)
-7. json 200
+```mermaid
+flowchart TD
+    A([POST /api/purchase]) --> B{check_auth}
+    B -- unauthorized --> R401[401 unauthorized]
+    B -- ok --> C{validate_create_params}
+    C -- missing fields --> R422a[422 missing fields]
+    C -- ok --> D{lookup_company}
+    D -- not found --> R404[404 company not found]
+    D -- ok --> E{save_purchase}
+    E -- changeset error --> R422b[422 validation error]
+    E -- ok --> F[broadcast_purchase\nEndpoint.broadcast purchase:new]
+    F --> G[submit_to_stocks\nTask.start async]
+    F --> R200[200 ok]
 ```
 
 `broadcast_purchase` serialises the Ecto record to a plain map before broadcasting:
@@ -93,15 +98,23 @@ list_purchases_by_user(user_id, date_start, date_end) :: [Purchased.t()]
 
 **`show/2` — GET /api/purchased/:user_id**
 
-```
-1. validate_uuid_v7(user_id)  → Ecto.UUID.cast
-2. validate_user_exists(user_id)
-3. validate_uuid_v7(sid)
-4. parse_date(ds)             → YYYY-MM-DD → DateTime UTC
-5. parse_date(de)
-6. validate_date_range        → date_start <= date_end
-7. PurchaseContext.list_purchases_by_user → [] | records
-8. json 200 | 404
+```mermaid
+flowchart TD
+    A([GET /api/purchased/:user_id]) --> B{validate_uuid_v7\nuser_id}
+    B -- invalid --> R400a[400 invalid UUID]
+    B -- ok --> C{validate_user_exists}
+    C -- not found --> R404a[404 user not found]
+    C -- ok --> D{validate_uuid_v7 sid}
+    D -- invalid --> R400b[400 invalid UUID]
+    D -- ok --> E{parse_date ds}
+    E -- invalid --> R400c[400 invalid date]
+    E -- ok --> F{parse_date de}
+    F -- invalid --> R400d[400 invalid date]
+    F -- ok --> G{validate_date_range\nds <= de}
+    G -- ds > de --> R400e[400 invalid range]
+    G -- ok --> H[list_purchases_by_user]
+    H -- empty --> R404b[404 no records]
+    H -- records --> R200[200 with data]
 ```
 
 ### `ServiceApiPurchaseWeb.MonitorChannel`

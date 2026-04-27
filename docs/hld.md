@@ -8,44 +8,23 @@ A self-contained simulation system that generates synthetic purchase activity, p
 
 ## System Overview
 
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│                          Browser (port 9003)                        │
-│                    /monitor/users  /monitor/companies               │
-└───────────────────────────────┬─────────────────────────────────────┘
-                                │ LiveView (HTTP + WebSocket)
-                                ▼
-                    ┌───────────────────────┐
-                    │   service-monitors    │  port 9003
-                    │   (Phoenix LiveView)  │
-                    └──────┬─────────┬──────┘
-                           │WS       │WS
-              vsn=2.0.0    │         │  vsn=2.0.0
-                           ▼         ▼
-         ┌─────────────────────┐  ┌─────────────────────────┐
-         │  service-api-       │  │  service-api-           │
-         │  purchase           │  │  purchase_stocks        │
-         │  (port 9001)        │  │  (port 9002)            │
-         └──────┬──────────────┘  └───────────┬─────────────┘
-                │ HTTP POST (async)            │
-                │ /api/purchase-stock          │
-                └──────────────────────────────┘
-                │ Repo.insert                  │ Repo.insert
-                ▼                              ▼
-   ┌────────────────────┐        ┌──────────────────────────┐
-   │  service-db-       │        │  service-db-             │
-   │  purchase          │        │  purchase_stocks_record  │
-   │  (port 5434)       │        │  (port 5435)             │
-   │  schema: sdbp      │        │  schema: sdbpsr          │
-   └────────────────────┘        └──────────────────────────┘
-                ▲
-                │ HTTP POST /api/purchase
-                │ (Bearer simulation)
-   ┌────────────────────┐
-   │  service-          │
-   │  simulation        │
-   │  (port 9000)       │
-   └────────────────────┘
+```mermaid
+flowchart TD
+    Browser["Browser\n/monitor/users · /monitor/companies"]
+    SM["service-monitors\nPhoenix LiveView · port 9003"]
+    SAP["service-api-purchase\nport 9001"]
+    SAPS["service-api-purchase_stocks\nport 9002"]
+    SDB1[("service-db-purchase\nsdbp · port 5434")]
+    SDB2[("service-db-purchase_stocks_record\nsdbpsr · port 5435")]
+    SIM["service-simulation\nport 9000"]
+
+    Browser <-->|"LiveView HTTP + WebSocket"| SM
+    SM <-->|"WS vsn=2.0.0"| SAP
+    SM <-->|"WS vsn=2.0.0"| SAPS
+    SAP -.->|"HTTP POST /api/purchase-stock\nasync fire-and-forget"| SAPS
+    SAP -->|"Repo.insert"| SDB1
+    SAPS -->|"Repo.insert"| SDB2
+    SIM -->|"HTTP POST /api/purchase\nBearer simulation"| SAP
 ```
 
 ---
@@ -67,36 +46,32 @@ A self-contained simulation system that generates synthetic purchase activity, p
 
 ### Purchase event end-to-end
 
-```
-SimulationServer
-  │
-  │  POST /api/purchase
-  │  {id, full_name, company_id, purchase_value, purchase_currency}
-  │  Headers: Authorization: Bearer simulation
-  ▼
-PurchaseController
-  ├─ validate auth + params
-  ├─ lookup company from JSON DataStore
-  ├─ Repo.insert → sdbp.purchased
-  ├─ Endpoint.broadcast("monitor:purchases", "purchase:new", payload)
-  │     └─ fastlane → WebSocket clients (service-monitors)
-  └─ Task.start → POST /api/purchase-stock (async, fire-and-forget)
-                  Headers: Authorization + Origin: http://localhost:9001
+```mermaid
+sequenceDiagram
+    participant Sim as SimulationServer
+    participant PC as PurchaseController
+    participant DB1 as sdbp.purchased
+    participant Ch1 as monitor:purchases
+    participant PMC as PurchaseMonitorClient
+    participant UL as UsersLive
+    participant SC as StockController
+    participant DB2 as sdbpsr.purchased_stocks
+    participant Ch2 as monitor:stocks
+    participant SMC as StocksMonitorClient
+    participant CL as CompaniesLive
 
-StockController
-  ├─ validate auth + origin + params
-  ├─ Repo.insert → sdbpsr.purchased_stocks
-  └─ Endpoint.broadcast("monitor:stocks", "stock:new", payload)
-        └─ fastlane → WebSocket clients (service-monitors)
-
-service-monitors (PurchaseMonitorClient / StocksMonitorClient)
-  ├─ receives WebSocket frame
-  └─ Phoenix.PubSub.broadcast → "live:purchases" / "live:stocks"
-
-UsersLive / CompaniesLive
-  ├─ handle_info({:new_purchase, _} / {:new_stock, _})
-  ├─ upsert row in assigns.rows map (keyed by user_id / company_id)
-  └─ LiveView diff patch → browser DOM update (single row)
+    Sim->>PC: POST /api/purchase
+    PC->>PC: validate auth + params + company
+    PC->>DB1: Repo.insert
+    PC->>Ch1: Endpoint.broadcast purchase:new
+    Ch1-->>PMC: WebSocket frame
+    PMC->>UL: PubSub broadcast live:purchases
+    PC-)SC: Task.start POST /api/purchase-stock (async)
+    SC->>SC: validate auth + origin + params
+    SC->>DB2: Repo.insert
+    SC->>Ch2: Endpoint.broadcast stock:new
+    Ch2-->>SMC: WebSocket frame
+    SMC->>CL: PubSub broadcast live:stocks
 ```
 
 ---

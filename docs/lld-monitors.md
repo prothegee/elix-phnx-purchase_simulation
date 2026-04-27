@@ -80,19 +80,22 @@ Both clients share the same pattern. Implementation details for `PurchaseMonitor
 
 **Connection lifecycle**
 
-```
-start_link → WebSockex.start_link(@url, ...)
-  ↓
-handle_connect
-  → send(self(), :join)
-  ↓
-handle_info(:join)
-  → Process.send_after(self(), :heartbeat, 30_000)
-  → send [nil, "1", "monitor:purchases", "phx_join", %{}]
-  ↓ (server responds with phx_reply)
-handle_info(:heartbeat)  [every 30s]
-  → Process.send_after(self(), :heartbeat, 30_000)
-  → send [nil, "hb", "phoenix", "phx_heartbeat", %{}]
+```mermaid
+sequenceDiagram
+    participant C as PurchaseMonitorClient
+    participant A as service-api-purchase
+
+    C->>A: WebSocket connect vsn=2.0.0
+    A-->>C: handle_connect callback
+    C->>A: phx_join [nil,"1","monitor:purchases","phx_join",{}]
+    A-->>C: phx_reply ok
+    loop Every 30 seconds
+        C->>A: phx_heartbeat [nil,"hb","phoenix","phx_heartbeat",{}]
+        A-->>C: phx_reply ok
+    end
+    Note over A,C: On Endpoint.broadcast event
+    A-->>C: purchase:new frame
+    C->>C: PubSub.broadcast live:purchases
 ```
 
 **Frame handling**
@@ -203,14 +206,22 @@ Same structure as `UsersLive` with the following differences:
 
 ## PubSub Topology
 
-```
-PurchaseMonitorClient
-  └─ Phoenix.PubSub.broadcast(ServiceMonitors.PubSub, "live:purchases", {:new_purchase, payload})
-       └─ UsersLive (subscribed in mount when connected?(socket))
+```mermaid
+flowchart TD
+    API1["service-api-purchase\nmonitor:purchases channel"]
+    API2["service-api-purchase_stocks\nmonitor:stocks channel"]
+    PMC["PurchaseMonitorClient\nWebSockex"]
+    SMC["StocksMonitorClient\nWebSockex"]
+    PubSub["ServiceMonitors.PubSub"]
+    UL["UsersLive\n/monitor/users"]
+    CL["CompaniesLive\n/monitor/companies"]
 
-StocksMonitorClient
-  └─ Phoenix.PubSub.broadcast(ServiceMonitors.PubSub, "live:stocks", {:new_stock, payload})
-       └─ CompaniesLive (subscribed in mount when connected?(socket))
+    API1 -->|"WS frame purchase:new"| PMC
+    API2 -->|"WS frame stock:new"| SMC
+    PMC -->|"broadcast live:purchases\n{:new_purchase, payload}"| PubSub
+    SMC -->|"broadcast live:stocks\n{:new_stock, payload}"| PubSub
+    PubSub -->|"handle_info {:new_purchase}"| UL
+    PubSub -->|"handle_info {:new_stock}"| CL
 ```
 
 The PubSub bus is the internal `ServiceMonitors.PubSub` — separate from the API services' buses. The WebSockex clients act as bridges between the external Phoenix Channel events and this local bus.

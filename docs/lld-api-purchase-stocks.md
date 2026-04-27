@@ -73,14 +73,18 @@ list_stocks_by_company(company_name, date_start, date_end) :: [PurchasedStock.t(
 
 **`create/2` — POST /api/purchase-stock**
 
-```
-1. check_auth/1         → {:error, :unauthorized} | :ok
-2. check_origin/1       → {:error, :forbidden_origin} | :ok
-   (matches "http://localhost:9001" exactly)
-3. validate_create_params/1 → {:error, :missing_fields, [field]} | :ok
-4. save_stock/1         → {:error, changeset} | {:ok, record}
-5. broadcast_stock/1    → Endpoint.broadcast("monitor:stocks", "stock:new", map)
-6. json 200
+```mermaid
+flowchart TD
+    A([POST /api/purchase-stock]) --> B{check_auth}
+    B -- unauthorized --> R401[401 unauthorized]
+    B -- ok --> C{check_origin\nOrigin == localhost:9001}
+    C -- forbidden --> R403[403 forbidden origin]
+    C -- ok --> D{validate_create_params}
+    D -- missing fields --> R422[422 missing fields]
+    D -- ok --> E{save_stock}
+    E -- changeset error --> R422b[422 validation error]
+    E -- ok --> F[broadcast_stock\nEndpoint.broadcast stock:new]
+    F --> R200[200 ok]
 ```
 
 `broadcast_stock` serialises to a plain map:
@@ -89,14 +93,21 @@ list_stocks_by_company(company_name, date_start, date_end) :: [PurchasedStock.t(
 
 **`show/2` — GET /api/purchased/:company_name**
 
-```
-1. validate_company_exists(company_name)  → DataStore.company_name_exists?
-2. validate_uuid_v7(sid)
-3. parse_date(ds)
-4. parse_date(de)
-5. validate_date_range
-6. StockContext.list_stocks_by_company → [] | records
-7. json 200 | 404
+```mermaid
+flowchart TD
+    A([GET /api/purchased/:company_name]) --> B{validate_company_exists}
+    B -- not found --> R404a[404 company not found]
+    B -- ok --> C{validate_uuid_v7 sid}
+    C -- invalid --> R400a[400 invalid UUID]
+    C -- ok --> D{parse_date ds}
+    D -- invalid --> R400b[400 invalid date]
+    D -- ok --> E{parse_date de}
+    E -- invalid --> R400c[400 invalid date]
+    E -- ok --> F{validate_date_range\nds <= de}
+    F -- ds > de --> R400d[400 invalid range]
+    F -- ok --> G[list_stocks_by_company]
+    G -- empty --> R404b[404 no records]
+    G -- records --> R200[200 with data]
 ```
 
 ### `ServiceApiPurchaseStocksWeb.MonitorChannel`
