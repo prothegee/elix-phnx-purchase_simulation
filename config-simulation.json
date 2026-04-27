@@ -1,0 +1,6 @@
+{
+  "simulation": {
+    "min_range": 1000,
+    "max_range": 3000
+  }
+}

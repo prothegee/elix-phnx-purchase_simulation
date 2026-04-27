@@ -1,0 +1,20 @@
+services:
+  elix-phnx-sdbpsr:
+    image: registry.hub.docker.com/library/postgres:18.1
+    container_name: elix-phnx-sdbpsr
+    environment:
+      POSTGRES_DB: elix_phnx_ps_sdbpsr
+      POSTGRES_USER: postgres
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "5435:5432"
+    volumes:
+      - ./data:/var/lib/postgresql
+      - ./init:/docker-entrypoint-initdb.d
+    networks:
+      - core_podman_network
+    restart: unless-stopped
+
+networks:
+  core_podman_network:
+    external: true
